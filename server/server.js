@@ -16,6 +16,18 @@ const SPIN_MS = Number(process.env.SPIN_MS) || 8000;
 const MAX_ROOMS = 1000, MAX_VIEWERS = 500, MAX_MEMBERS = 1000, IDLE_MS = 24 * 3600e3;
 // shortcut: rooms live in memory, so a restart/redeploy drops them; use Redis/SQLite if rooms must survive.
 const rooms = new Map();
+// Set in the host's environment to let an admin preset the winner in any room. Unset or short = disabled.
+const ADMIN_KEY = process.env.ADMIN_KEY?.length >= 8 ? process.env.ADMIN_KEY : null;
+const digest = s => crypto.createHash('sha256').update(s).digest();
+let failures = 0;
+setInterval(() => { failures = 0; }, 60e3).unref();
+
+function checkAdmin(key) {
+  if (!ADMIN_KEY || typeof key !== 'string' || failures >= 20) return false;
+  const ok = crypto.timingSafeEqual(digest(key), digest(ADMIN_KEY));
+  if (!ok) failures++;
+  return ok;
+}
 
 function newCode() {
   const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -153,7 +165,8 @@ async function handle(req, res) {
     return send(res, ...join(room, body));
   }
   const spinner = m[2] === 'spin' && room.members.get(req.headers['x-member'])?.canSpin;
-  if (!isHost && !spinner) return send(res, 403, { error: 'Bạn không có quyền này' });
+  const admin = m[2] === 'pick' && !isHost && checkAdmin(body.key);
+  if (!isHost && !spinner && !admin) return send(res, 403, { error: 'Bạn không có quyền này' });
   if (m[2] === 'allow') {
     const member = [...room.members.values()].find(x => x.name === body.name);
     if (!member) return send(res, 404, { error: 'Người này không còn trong phòng' });

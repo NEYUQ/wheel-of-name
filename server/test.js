@@ -2,7 +2,7 @@
 const { spawn } = require('child_process');
 const assert = require('assert');
 
-const srv = spawn(process.execPath, [__dirname + '/server.js'], { env: { ...process.env, PORT: '0', SPIN_MS: '200' } });
+const srv = spawn(process.execPath, [__dirname + '/server.js'], { env: { ...process.env, PORT: '0', SPIN_MS: '200', ADMIN_KEY: 'test-admin-key' } });
 const TAU = Math.PI * 2;
 srv.stderr.pipe(process.stderr);
 srv.on('exit', code => { if (code) process.exitCode = 1; });
@@ -68,6 +68,12 @@ srv.stdout.once('data', async out => {
     assert.deepStrictEqual((await next()).names, names);
     await next();
     assert.strictEqual((await fetch(base + '/r/' + code)).status, 200);
+    const asAdmin = (path, key) => post(url + path, JSON.stringify({ key, pick: 'a' }));
+    assert.strictEqual((await asAdmin('/pick', 'nope')).status, 403);
+    assert.strictEqual((await asAdmin('/pick', 'test-admin-key')).status, 200);
+    assert.strictEqual((await asAdmin('/spin', 'test-admin-key')).status, 403);
+    for (let i = 0; i < 20; i++) await asAdmin('/pick', 'nope');
+    assert.strictEqual((await asAdmin('/pick', 'test-admin-key')).status, 403);
     assert.strictEqual((await fetch(base + '/api/rooms/ZZZZZZ/events')).status, 404);
     // Static files: Angular routes fall back to the page, nothing outside the build is readable.
     assert.match(await (await fetch(base + '/r/' + code)).text(), /<app-root>/);
