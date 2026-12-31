@@ -4,11 +4,25 @@
     <p>Phòng đã đóng hoặc mã chưa đúng.</p>
     <a class="btn primary" routerLink="/">Về trang chủ</a>
   </main>
+} @else if (!joined()) {
+  <main class="empty">
+    <h1>Vào phòng {{ code() }}</h1>
+    @if (isHost()) {
+      <p>{{ joinError() || 'Đang vào phòng…' }}</p>
+    } @else {
+      <p>Nhập tên của bạn. Tên không được trùng với người khác trong phòng.</p>
+      <form class="join" (submit)="submitName($event, nameInput.value)">
+        <input #nameInput class="field" aria-label="Tên của bạn" placeholder="Tên của bạn" maxlength="30" required autofocus [value]="myName()" />
+        <button type="submit" class="btn primary" [disabled]="joining()">Vào phòng</button>
+        <p class="error" role="alert">{{ joinError() }}</p>
+      </form>
+    }
+  </main>
 } @else {
   <div class="bar">
     <div>
       <h1>Phòng <span class="code">{{ code() }}</span></h1>
-      <p>{{ state()?.viewers ?? 0 }} người đang trong phòng · {{ isHost() ? 'Bạn là chủ phòng' : 'Bạn đang xem trực tiếp' }}</p>
+      <p>{{ state()?.viewers ?? 0 }} người đang trong phòng · {{ isHost() ? 'Bạn là chủ phòng' : 'Bạn là ' + myName() + (canSpin() ? ' · được quyền quay' : '') }}</p>
     </div>
     <button type="button" class="btn" (click)="copyLink()">{{ copied() ? 'Đã sao chép' : 'Sao chép link mời' }}</button>
   </div>
@@ -23,7 +37,7 @@
         [names]="wheelNames()"
         [rotation]="state()?.rotation ?? 0"
         [spin]="state()?.spin ?? null"
-        [canSpin]="isHost()"
+        [canSpin]="canSpin()"
         (spinClick)="spin()"
       />
     </div>
@@ -35,6 +49,9 @@
         </button>
         <button type="button" [attr.aria-pressed]="tab() === 'history'" (click)="tab.set('history')">
           Kết quả <span>{{ state()?.history?.length ?? 0 }}</span>
+        </button>
+        <button type="button" [attr.aria-pressed]="tab() === 'people'" (click)="tab.set('people')">
+          Người <span>{{ state()?.members?.length ?? 0 }}</span>
         </button>
       </div>
 
@@ -56,7 +73,7 @@
           (focus)="setEditing(true)"
           (blur)="setEditing(false)"
         ></textarea>
-        @if (isHost()) {
+        @if (canSpin()) {
           <button type="button" class="btn primary large" [disabled]="spinning() || wheelNames().length < 2" (click)="spin()">
             {{ spinning() ? 'Đang quay…' : 'Quay' }}
           </button>
@@ -65,6 +82,26 @@
           <p class="hint">Chỉ chủ phòng sửa danh sách và quay.</p>
         }
         <p class="error" role="alert">{{ actionError() }}</p>
+      </div>
+
+      <div class="panel" [hidden]="tab() !== 'people'">
+        @if (isHost()) {
+          <p class="hint">Đánh dấu "Cho quay" để người đó được bấm quay.</p>
+        }
+        <ul>
+          @for (member of state()?.members; track member.name) {
+            <li>
+              <b>{{ member.name }}</b>
+              @if (isHost()) {
+                <label><input type="checkbox" [checked]="member.canSpin" (change)="allow(member.name, $any($event.target).checked)" /> Cho quay</label>
+              } @else if (member.canSpin) {
+                <small>Được quay</small>
+              }
+            </li>
+          } @empty {
+            <p class="hint">Chưa có ai vào phòng.</p>
+          }
+        </ul>
       </div>
 
       <div class="panel" [hidden]="tab() !== 'history'">

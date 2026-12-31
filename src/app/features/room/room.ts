@@ -23,12 +23,20 @@ export class Room implements OnInit {
   protected readonly state = signal<RoomState | null>(null);
   protected readonly isHost = signal(false);
   protected readonly draft = signal('');
-  protected readonly tab = signal<'names' | 'history'>('names');
+  protected readonly tab = signal<'names' | 'history' | 'people'>('names');
   protected readonly connectionError = signal('');
   protected readonly closed = signal(false);
   protected readonly actionError = signal('');
   protected readonly winner = signal<string | null>(null);
   protected readonly copied = signal(false);
+
+  protected readonly joined = signal(false);
+  protected readonly joining = signal(false);
+  protected readonly joinError = signal('');
+  protected readonly myName = signal('');
+  protected readonly canSpin = computed(
+    () => this.isHost() || !!this.state()?.members.find((m) => m.name === this.myName())?.canSpin,
+  );
 
   protected readonly spinning = computed(() => !!this.state()?.spin);
   protected readonly wheelNames = computed(() => {
@@ -40,21 +48,57 @@ export class Room implements OnInit {
   private editing = false;
   private saveTimer?: ReturnType<typeof setTimeout>;
   private seenResult: number | null = null;
+  private close?: () => void;
 
   ngOnInit() {
     this.isHost.set(!!this.api.hostToken(this.code()));
-    const close = this.api.watch(
-      this.code(),
-      (state) => this.apply(state),
-      (closed) => {
-        this.closed.set(closed && !this.state());
-        this.connectionError.set(closed ? 'Phòng không còn tồn tại.' : 'Mất kết nối, đang thử lại…');
-      },
-    );
     this.destroyRef.onDestroy(() => {
-      close();
+      this.close?.();
       clearTimeout(this.saveTimer);
     });
+    const saved = this.api.member(this.code())?.name ?? null;
+    this.myName.set(saved ?? '');
+    if (this.isHost() || saved) this.enter(saved);
+  }
+
+  protected submitName(event: Event, name: string) {
+    event.preventDefault();
+    this.enter(name);
+  }
+
+  private async enter(name: string | null) {
+    this.joining.set(true);
+    this.joinError.set('');
+    this.close?.();
+    try {
+      const member = await this.api.join(this.code(), name);
+      this.myName.set(member.name ?? '');
+      this.joined.set(true);
+      this.close = this.api.watch(
+        this.code(),
+        (state) => this.apply(state),
+        (closed) => {
+          this.connectionError.set('Mất kết nối, đang thử lại…');
+          // The server refused the stream: the room is gone or our seat is. Joining again tells which.
+          if (closed) this.enter(this.myName() || null);
+        },
+      );
+    } catch (e) {
+      this.joined.set(false);
+      this.closed.set((e as { status?: number }).status === 404);
+      this.joinError.set((e as Error).message);
+    } finally {
+      this.joining.set(false);
+    }
+  }
+
+  protected async allow(name: string, allow: boolean) {
+    this.actionError.set('');
+    try {
+      await this.api.allow(this.code(), name, allow);
+    } catch (e) {
+      this.actionError.set((e as Error).message);
+    }
   }
 
   private apply(state: RoomState) {
@@ -80,8 +124,8 @@ export class Room implements OnInit {
   }
 
   protected spin() {
-    const names = parseNames(this.draft());
-    if (this.isHost() && !this.spinning() && names.length >= 2) this.send('spin', names);
+    const names = this.wheelNames();
+    if (this.canSpin() && !this.spinning() && names.length >= 2) this.send('spin', names);
   }
 
   protected shuffle() {

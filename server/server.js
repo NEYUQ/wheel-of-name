@@ -13,7 +13,7 @@ const files = new Map(fs.readdirSync(WEB, { recursive: true, withFileTypes: true
 }));
 const TAU = Math.PI * 2;
 const SPIN_MS = Number(process.env.SPIN_MS) || 8000;
-const MAX_ROOMS = 1000, MAX_VIEWERS = 500, IDLE_MS = 24 * 3600e3;
+const MAX_ROOMS = 1000, MAX_VIEWERS = 500, MAX_MEMBERS = 1000, IDLE_MS = 24 * 3600e3;
 // shortcut: rooms live in memory, so a restart/redeploy drops them; use Redis/SQLite if rooms must survive.
 const rooms = new Map();
 
@@ -30,12 +30,35 @@ function cleanNames(list) {
   return list.map(n => String(n).trim().slice(0, 60)).filter(Boolean).slice(0, 500);
 }
 
+const isOnline = (room, id) => [...room.clients].some(c => c.member === id);
+const nameKey = name => name.toLocaleLowerCase('vi');
+
+/** Names are unique per room. An offline member's name can be taken over, without their spin permission. */
+function join(room, body) {
+  const name = String(body.name ?? '').normalize('NFC').replace(/\s+/g, ' ').trim().slice(0, 30);
+  if (!name) return [400, { error: 'Hãy nhập tên' }];
+  const id = room.members.has(body.id) ? body.id : crypto.randomBytes(16).toString('hex');
+  for (const [other, m] of room.members) {
+    if (other === id || nameKey(m.name) !== nameKey(name)) continue;
+    // The grace period covers the gap between joining and opening the live stream.
+    if (isOnline(room, other) || Date.now() - m.joined < 15e3) return [409, { error: 'Tên này đã có người dùng' }];
+    room.members.delete(other);
+  }
+  if (room.members.size >= MAX_MEMBERS) {
+    for (const other of room.members.keys()) if (!isOnline(room, other)) room.members.delete(other);
+    if (room.members.size >= MAX_MEMBERS) return [503, { error: 'Phòng đã đầy' }];
+  }
+  room.members.set(id, { canSpin: false, ...room.members.get(id), name, joined: Date.now() });
+  return [200, { id, name }];
+}
+
 function snapshot(room) {
   const s = room.spin;
   return {
     names: room.names, rotation: room.rotation, history: room.history, viewers: room.clients.size,
     spin: s && { from: s.from, to: s.to, winner: s.winner, duration: SPIN_MS, elapsed: Date.now() - s.start },
     last: room.last,
+    members: [...room.members].filter(([id]) => isOnline(room, id)).map(([, m]) => ({ name: m.name, canSpin: m.canSpin })),
   };
 }
 
@@ -87,7 +110,7 @@ function readJson(req) {
 }
 
 async function handle(req, res) {
-  const url = req.url.split('?')[0];
+  const [url, query] = req.url.split('?');
   if (req.method === 'GET' && !url.startsWith('/api/')) {
     // Anything that is not a file is an Angular route.
     const name = files.has(url) ? url : path.extname(url) ? null : '/index.html';
@@ -104,31 +127,48 @@ async function handle(req, res) {
     }
     const names = cleanNames((await readJson(req)).names) || [];
     const code = newCode(), token = crypto.randomBytes(16).toString('hex');
-    rooms.set(code, { token, names, rotation: 0, spin: null, last: null, history: [], clients: new Set(), seen: Date.now() });
+    rooms.set(code, { token, hostId: crypto.randomBytes(16).toString('hex'), members: new Map(), names, rotation: 0, spin: null, last: null, history: [], clients: new Set(), seen: Date.now() });
     return send(res, 201, { code, token });
   }
-  const m = url.match(/^\/api\/rooms\/([A-Z0-9]{6})\/(events|names|spin|pick)$/);
+  const m = url.match(/^\/api\/rooms\/([A-Z0-9]{6})\/(events|names|spin|pick|join|allow)$/);
   const room = m && rooms.get(m[1]);
   if (!room) return send(res, 404, { error: 'Không tìm thấy phòng' });
   room.seen = Date.now();
 
+  const isHost = req.headers['x-host-token'] === room.token;
   if (req.method === 'GET' && m[2] === 'events') {
+    const member = new URLSearchParams(query).get('m');
+    if (member !== room.hostId && !room.members.has(member)) return send(res, 403, { error: 'Hãy nhập tên để vào phòng' });
     if (room.clients.size >= MAX_VIEWERS) return send(res, 503, { error: 'Phòng đã đầy' });
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
+    res.member = member;
     room.clients.add(res);
     res.on('close', () => { room.clients.delete(res); room.seen = Date.now(); broadcast(room); });
     return broadcast(room);
   }
   if (req.method !== 'POST' || m[2] === 'events') return send(res, 405, { error: 'Sai phương thức' });
-  if (req.headers['x-host-token'] !== room.token) return send(res, 403, { error: 'Chỉ chủ phòng được điều khiển' });
   const body = await readJson(req);
+  if (m[2] === 'join') {
+    if (isHost) return send(res, 200, { id: room.hostId, name: null });
+    return send(res, ...join(room, body));
+  }
+  const spinner = m[2] === 'spin' && room.members.get(req.headers['x-member'])?.canSpin;
+  if (!isHost && !spinner) return send(res, 403, { error: 'Bạn không có quyền này' });
+  if (m[2] === 'allow') {
+    const member = [...room.members.values()].find(x => x.name === body.name);
+    if (!member) return send(res, 404, { error: 'Người này không còn trong phòng' });
+    member.canSpin = body.allow === true;
+    broadcast(room);
+    return send(res, 200, { ok: true });
+  }
   // Never broadcast: viewers must not see the pick. {} only reads it.
   if (m[2] === 'pick') {
     if ('pick' in body) room.pick = body.pick === null ? null : String(body.pick);
     return send(res, 200, { pick: room.pick ?? null, names: room.names });
   }
   if (room.spin) return send(res, 409, { error: 'Vòng quay đang chạy' });
-  const names = cleanNames(body.names);
+  // An allowed guest spins the list as it is; only the host can change it.
+  const names = isHost ? cleanNames(body.names) : room.names;
   if (!names) return send(res, 400, { error: 'Danh sách không hợp lệ' });
   if (m[2] === 'spin' && names.length < 2) return send(res, 400, { error: 'Cần ít nhất 2 tên' });
   room.names = names;

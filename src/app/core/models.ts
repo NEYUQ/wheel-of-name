@@ -11,7 +11,13 @@ export interface Result {
   name: string;
 }
 
+export interface Member {
+  name: string;
+  canSpin: boolean;
+}
+
 export interface RoomState {
+  members: Member[];
   names: string[];
   rotation: number;
   history: Result[];

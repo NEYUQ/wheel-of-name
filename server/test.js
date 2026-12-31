@@ -15,7 +15,10 @@ srv.stdout.once('data', async out => {
     const { code, token } = await (await post('/api/rooms', '{"names":["a","b","c"]}')).json();
     const url = `/api/rooms/${code}`;
 
-    const reader = (await fetch(base + url + '/events', { signal: abort.signal })).body.getReader();
+    const join = (body, token) => post(url + '/join', JSON.stringify(body), token);
+    const host = (await (await join({}, token)).json()).id;
+    assert.strictEqual((await fetch(base + url + '/events')).status, 403);
+    const reader = (await fetch(base + url + '/events?m=' + host, { signal: abort.signal })).body.getReader();
     let buf = '';
     const next = async () => {
       while (!buf.includes('\n\n')) buf += new TextDecoder().decode((await reader.read()).value);
@@ -50,6 +53,20 @@ srv.stdout.once('data', async out => {
       await next();
       assert.strictEqual((await (await post(url + '/pick', '{}', token)).json()).pick, null);
     }
+    assert.strictEqual((await join({ name: '  ' })).status, 400);
+    const guest = (await (await join({ name: 'Lan  Anh' })).json()).id;
+    assert.strictEqual((await join({ name: 'lan anh' })).status, 409);
+    assert.strictEqual((await join({ name: 'Lan Anh', id: guest })).status, 200);
+    await fetch(base + url + '/events?m=' + guest, { signal: abort.signal });
+    assert.deepStrictEqual((await next()).members, [{ name: 'Lan Anh', canSpin: false }]);
+    const spinAs = id => fetch(base + url + '/spin', { method: 'POST', headers: { 'X-Member': id }, body: '{"names":["x","y"]}' });
+    assert.strictEqual((await spinAs(guest)).status, 403);
+    assert.strictEqual((await post(url + '/allow', '{"name":"Lan Anh","allow":true}', 'wrong')).status, 403);
+    assert.strictEqual((await post(url + '/allow', '{"name":"Lan Anh","allow":true}', token)).status, 200);
+    assert.strictEqual((await next()).members[0].canSpin, true);
+    assert.strictEqual((await spinAs(guest)).status, 200);
+    assert.deepStrictEqual((await next()).names, names);
+    await next();
     assert.strictEqual((await fetch(base + '/r/' + code)).status, 200);
     assert.strictEqual((await fetch(base + '/api/rooms/ZZZZZZ/events')).status, 404);
     // Static files: Angular routes fall back to the page, nothing outside the build is readable.
