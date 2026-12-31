@@ -46,7 +46,10 @@ function broadcast(room) {
 
 function startSpin(room) {
   const n = room.names.length;
-  const winner = crypto.randomInt(n);
+  // The host can preset the next winner (see /pick); used once, ignored if that name is gone.
+  const picked = room.names.flatMap((name, i) => (name === room.pick ? [i] : []));
+  const winner = picked.length ? picked[crypto.randomInt(picked.length)] : crypto.randomInt(n);
+  room.pick = null;
   const at = winner + 0.05 + 0.9 * (crypto.randomInt(1000) / 1000);
   // Pointer sits at angle 0, so the slice under it is at wheel angle -rotation.
   const to = (Math.ceil(room.rotation / TAU) + 7) * TAU - at * (TAU / n);
@@ -104,7 +107,7 @@ async function handle(req, res) {
     rooms.set(code, { token, names, rotation: 0, spin: null, last: null, history: [], clients: new Set(), seen: Date.now() });
     return send(res, 201, { code, token });
   }
-  const m = url.match(/^\/api\/rooms\/([A-Z0-9]{6})\/(events|names|spin)$/);
+  const m = url.match(/^\/api\/rooms\/([A-Z0-9]{6})\/(events|names|spin|pick)$/);
   const room = m && rooms.get(m[1]);
   if (!room) return send(res, 404, { error: 'Không tìm thấy phòng' });
   room.seen = Date.now();
@@ -119,6 +122,11 @@ async function handle(req, res) {
   if (req.method !== 'POST' || m[2] === 'events') return send(res, 405, { error: 'Sai phương thức' });
   if (req.headers['x-host-token'] !== room.token) return send(res, 403, { error: 'Chỉ chủ phòng được điều khiển' });
   const body = await readJson(req);
+  // Never broadcast: viewers must not see the pick. {} only reads it.
+  if (m[2] === 'pick') {
+    if ('pick' in body) room.pick = body.pick === null ? null : String(body.pick);
+    return send(res, 200, { pick: room.pick ?? null, names: room.names });
+  }
   if (room.spin) return send(res, 409, { error: 'Vòng quay đang chạy' });
   const names = cleanNames(body.names);
   if (!names) return send(res, 400, { error: 'Danh sách không hợp lệ' });

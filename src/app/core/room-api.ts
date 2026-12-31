@@ -17,6 +17,11 @@ export class RoomApi {
     return this.post(`/api/rooms/${code}/${command}`, { names }, this.hostToken(code));
   }
 
+  /** Reads the preset winner, or sets it when `pick` is given. Plain request, so it is not counted as a viewer. */
+  pick(code: string, token: string, pick?: string | null): Promise<{ pick: string | null; names: string[] }> {
+    return this.post(`/api/rooms/${code}/pick`, { pick }, token);
+  }
+
   /** Live room updates. Returns a function that closes the stream. */
   watch(code: string, onState: (state: RoomState) => void, onError: (closed: boolean) => void): () => void {
     const events = new EventSource(`/api/rooms/${code}/events`);

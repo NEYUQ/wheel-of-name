@@ -40,6 +40,16 @@ srv.stdout.once('data', async out => {
     assert.strictEqual(slice, spinning.spin.winner);
     assert.strictEqual(done.last.name, names[slice]);
     assert.strictEqual(done.history[0].name, names[slice]);
+    assert.strictEqual((await post(url + '/pick', '{"pick":"d"}', 'wrong')).status, 403);
+    for (const pick of ['d', 'b', 'e']) {
+      assert.strictEqual((await (await post(url + '/pick', JSON.stringify({ pick }), token)).json()).pick, pick);
+      await post(url + '/spin', JSON.stringify({ names }), token);
+      const state = await next();
+      assert.strictEqual(names[state.spin.winner], pick);
+      assert.ok(!JSON.stringify(state).includes('pick'));
+      await next();
+      assert.strictEqual((await (await post(url + '/pick', '{}', token)).json()).pick, null);
+    }
     assert.strictEqual((await fetch(base + '/r/' + code)).status, 200);
     assert.strictEqual((await fetch(base + '/api/rooms/ZZZZZZ/events')).status, 404);
     // Static files: Angular routes fall back to the page, nothing outside the build is readable.
