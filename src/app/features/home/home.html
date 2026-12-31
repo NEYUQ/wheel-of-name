@@ -1,0 +1,19 @@
+<main>
+  <section>
+    <h1>Chọn ngẫu nhiên, cả nhóm cùng xem</h1>
+    <p class="lead">Tạo phòng, nhập danh sách tên và gửi link. Mọi người thấy vòng quay và kết quả cùng lúc với bạn.</p>
+
+    <button type="button" class="btn primary large" [disabled]="busy()" (click)="create()">Tạo phòng mới</button>
+
+    <form (submit)="join($event, code.value)">
+      <label for="code">Đã có mã phòng?</label>
+      <div>
+        <input #code id="code" class="field" maxlength="6" autocomplete="off" placeholder="VD: K7M2QP">
+        <button class="btn">Vào xem</button>
+      </div>
+    </form>
+    <p class="error" role="alert">{{ error() }}</p>
+  </section>
+
+  <app-wheel [names]="sample" [rotation]="-0.4" />
+</main>

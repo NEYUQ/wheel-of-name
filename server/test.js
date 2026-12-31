@@ -1,0 +1,57 @@
+// npm run build && npm test
+const { spawn } = require('child_process');
+const assert = require('assert');
+
+const srv = spawn(process.execPath, [__dirname + '/server.js'], { env: { ...process.env, PORT: '0', SPIN_MS: '200' } });
+const TAU = Math.PI * 2;
+srv.stderr.pipe(process.stderr);
+srv.on('exit', code => { if (code) process.exitCode = 1; });
+
+srv.stdout.once('data', async out => {
+  const base = 'http://localhost:' + String(out).match(/:(\d+)/)[1];
+  const abort = new AbortController();
+  try {
+    const post = (p, body, token) => fetch(base + p, { method: 'POST', headers: { 'X-Host-Token': token || '' }, body });
+    const { code, token } = await (await post('/api/rooms', '{"names":["a","b","c"]}')).json();
+    const url = `/api/rooms/${code}`;
+
+    const reader = (await fetch(base + url + '/events', { signal: abort.signal })).body.getReader();
+    let buf = '';
+    const next = async () => {
+      while (!buf.includes('\n\n')) buf += new TextDecoder().decode((await reader.read()).value);
+      const i = buf.indexOf('\n\n'), msg = buf.slice(6, i);
+      buf = buf.slice(i + 2);
+      return JSON.parse(msg);
+    };
+    assert.strictEqual((await next()).viewers, 1);
+
+    assert.strictEqual((await post(url + '/spin', '{"names":["a","b"]}', 'wrong')).status, 403);
+    assert.strictEqual((await post(url + '/spin', '{"names":["a"]}', token)).status, 400);
+    assert.strictEqual((await post(url + '/spin', 'null', token)).status, 400);
+    assert.strictEqual((await post(url + '/spin', '{bad', token)).status, 400);
+
+    const names = ['a', 'b', 'c', 'd', 'e'];
+    assert.strictEqual((await post(url + '/spin', JSON.stringify({ names }), token)).status, 200);
+    assert.strictEqual((await post(url + '/names', '{"names":[]}', token)).status, 409);
+    const spinning = await next();
+    const done = await next();
+    // The slice under the pointer must be the announced winner.
+    const slice = Math.floor(((TAU - (done.rotation % TAU)) % TAU) / (TAU / names.length));
+    assert.strictEqual(slice, spinning.spin.winner);
+    assert.strictEqual(done.last.name, names[slice]);
+    assert.strictEqual(done.history[0].name, names[slice]);
+    assert.strictEqual((await fetch(base + '/r/' + code)).status, 200);
+    assert.strictEqual((await fetch(base + '/api/rooms/ZZZZZZ/events')).status, 404);
+    // Static files: Angular routes fall back to the page, nothing outside the build is readable.
+    assert.match(await (await fetch(base + '/r/' + code)).text(), /<app-root>/);
+    assert.strictEqual((await fetch(base + '/missing.js')).status, 404);
+    assert.strictEqual((await fetch(base + '/..%2F..%2Fpackage.json')).status, 404);
+    console.log('OK');
+  } catch (e) {
+    console.error(e);
+    process.exitCode = 1;
+  } finally {
+    abort.abort();
+    srv.kill();
+  }
+});

@@ -1,0 +1,83 @@
+@if (closed()) {
+  <main class="empty">
+    <h1>Không tìm thấy phòng {{ code() }}</h1>
+    <p>Phòng đã đóng hoặc mã chưa đúng.</p>
+    <a class="btn primary" routerLink="/">Về trang chủ</a>
+  </main>
+} @else {
+  <div class="bar">
+    <div>
+      <h1>Phòng <span class="code">{{ code() }}</span></h1>
+      <p>{{ state()?.viewers ?? 0 }} người đang trong phòng · {{ isHost() ? 'Bạn là chủ phòng' : 'Bạn đang xem trực tiếp' }}</p>
+    </div>
+    <button type="button" class="btn" (click)="copyLink()">{{ copied() ? 'Đã sao chép' : 'Sao chép link mời' }}</button>
+  </div>
+
+  @if (connectionError()) {
+    <p class="notice" role="status">{{ connectionError() }}</p>
+  }
+
+  <main>
+    <div class="stage">
+      <app-wheel
+        [names]="wheelNames()"
+        [rotation]="state()?.rotation ?? 0"
+        [spin]="state()?.spin ?? null"
+        [canSpin]="isHost()"
+        (spinClick)="spin()"
+      />
+    </div>
+
+    <aside class="card">
+      <div class="tabs">
+        <button type="button" [attr.aria-pressed]="tab() === 'names'" (click)="tab.set('names')">
+          Danh sách <span>{{ wheelNames().length }}</span>
+        </button>
+        <button type="button" [attr.aria-pressed]="tab() === 'history'" (click)="tab.set('history')">
+          Kết quả <span>{{ state()?.history?.length ?? 0 }}</span>
+        </button>
+      </div>
+
+      <div class="panel" [hidden]="tab() !== 'names'">
+        @if (isHost()) {
+          <div class="tools">
+            <button type="button" class="btn" [disabled]="spinning()" (click)="shuffle()">Xáo trộn</button>
+            <button type="button" class="btn" [disabled]="spinning()" (click)="sort()">Sắp xếp A–Z</button>
+          </div>
+        }
+        <textarea
+          class="field"
+          aria-label="Danh sách tên, mỗi dòng một tên"
+          placeholder="Mỗi dòng một tên"
+          spellcheck="false"
+          [readOnly]="!isHost() || spinning()"
+          [value]="draft()"
+          (input)="edit($any($event.target).value)"
+          (focus)="setEditing(true)"
+          (blur)="setEditing(false)"
+        ></textarea>
+        @if (isHost()) {
+          <button type="button" class="btn primary large" [disabled]="spinning() || wheelNames().length < 2" (click)="spin()">
+            {{ spinning() ? 'Đang quay…' : 'Quay' }}
+          </button>
+          <p class="hint">{{ wheelNames().length < 2 ? 'Cần ít nhất 2 tên để quay.' : 'Phím tắt: Ctrl + Enter' }}</p>
+        } @else {
+          <p class="hint">Chỉ chủ phòng sửa danh sách và quay.</p>
+        }
+        <p class="error" role="alert">{{ actionError() }}</p>
+      </div>
+
+      <div class="panel" [hidden]="tab() !== 'history'">
+        <ol>
+          @for (item of state()?.history; track item.id) {
+            <li><span>{{ item.id }}</span>{{ item.name }}</li>
+          } @empty {
+            <p class="hint">Chưa có lượt quay nào.</p>
+          }
+        </ol>
+      </div>
+    </aside>
+  </main>
+
+  <app-winner-dialog [winner]="winner()" [canRemove]="isHost()" (remove)="removeWinner()" (closed)="winner.set(null)" />
+}

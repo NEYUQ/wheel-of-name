@@ -1,0 +1,35 @@
+import { Injectable } from '@angular/core';
+import { RoomState } from './models';
+
+@Injectable({ providedIn: 'root' })
+export class RoomApi {
+  async create(names: string[]): Promise<string> {
+    const { code, token } = await this.post<{ code: string; token: string }>('/api/rooms', { names });
+    localStorage.setItem('host:' + code, token);
+    return code;
+  }
+
+  hostToken(code: string): string | null {
+    return localStorage.getItem('host:' + code);
+  }
+
+  send(code: string, command: 'names' | 'spin', names: string[]): Promise<unknown> {
+    return this.post(`/api/rooms/${code}/${command}`, { names }, this.hostToken(code));
+  }
+
+  /** Live room updates. Returns a function that closes the stream. */
+  watch(code: string, onState: (state: RoomState) => void, onError: (closed: boolean) => void): () => void {
+    const events = new EventSource(`/api/rooms/${code}/events`);
+    events.onmessage = (e) => onState(JSON.parse(e.data));
+    events.onerror = () => onError(events.readyState === EventSource.CLOSED);
+    return () => events.close();
+  }
+
+  private async post<T>(url: string, body: unknown, token?: string | null): Promise<T> {
+    const res = await fetch(url, { method: 'POST', headers: { 'X-Host-Token': token ?? '' }, body: JSON.stringify(body) })
+      .catch(() => null);
+    const data = await res?.json().catch(() => null);
+    if (!res?.ok || !data) throw new Error(data?.error ?? 'Không kết nối được máy chủ');
+    return data as T;
+  }
+}

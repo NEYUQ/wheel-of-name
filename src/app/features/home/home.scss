@@ -1,0 +1,14 @@
+main { max-width: 1040px; margin: 0 auto; padding: 56px 24px; display: grid; grid-template-columns: 1fr 1fr; gap: 64px; align-items: center; }
+h1 { font-size: clamp(28px, 4vw, 40px); line-height: 1.2; letter-spacing: -.02em; }
+.lead { margin: 16px 0 32px; color: var(--muted); font-size: 17px; }
+form { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--line); }
+label { display: block; margin-bottom: 8px; font-weight: 500; }
+form div { display: flex; gap: 8px; }
+input { text-transform: uppercase; max-width: 220px; min-width: 0; }
+.error { margin-top: 12px; }
+app-wheel { margin-right: 16px; }
+
+@media (max-width: 760px) {
+  main { grid-template-columns: 1fr; gap: 40px; padding: 32px 20px; }
+  app-wheel { width: min(360px, calc(100% - 24px)); justify-self: center; }
+}
