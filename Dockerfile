@@ -1,7 +1,8 @@
 FROM node:22-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci
+# Not `npm ci`: a lock file written on Windows lacks some Linux-only optional packages.
+RUN npm install --no-audit --no-fund
 COPY . .
 RUN npm run build
 
